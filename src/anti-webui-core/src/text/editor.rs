@@ -457,7 +457,7 @@ pub struct EditorData {
     pub purpose: ImePurpose,
     /// Changes whenever the text does.
     pub version: u64,
-    /// Where up and down go across, in the rows' coordinates.
+    /// The horizontal target for consecutive vertical moves, in the rows' coordinates.
     goal_x: Option<f32>,
     undo: Vec<Step>,
     redo: Vec<Step>,
@@ -640,6 +640,7 @@ impl EditorData {
 
     fn moved(&mut self) {
         self.affinity = Affinity::Downstream;
+        self.goal_x = None;
         self.scroll_to_caret = true;
         self.caret_epoch = Instant::now();
         self.last_edit = EditKind::Other;
@@ -653,7 +654,6 @@ impl EditorData {
     pub fn select(&mut self, anchor: usize, focus: usize) {
         self.anchor = self.clamp(anchor);
         self.focus = self.clamp(focus);
-        self.goal_x = None;
         self.moved();
     }
 
@@ -2769,6 +2769,7 @@ pub(crate) fn move_caret(
             };
             let e = doc.get_mut(host).and_then(Node::editor_mut).unwrap();
             e.put_caret(to, affinity, extend);
+            // A short line can clamp the caret without changing the next vertical target.
             e.goal_x = Some(goal);
             return EditorOutcome::MOVED;
         }
@@ -2911,7 +2912,6 @@ pub(crate) fn pointer_down(doc: &mut Document, host: NodeId, p: PointF, clicks: 
         e.focus = b;
     }
     e.drag = Some((granularity, a, b));
-    e.goal_x = None;
     e.preedit = None;
     e.moved();
     if granularity == Granularity::Char {

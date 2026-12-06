@@ -165,6 +165,34 @@ fn up_and_down_keep_to_where_they_started_across() {
     assert_eq!(selection().1, 0);
 }
 
+#[test]
+fn moving_horizontally_restarts_the_column_for_vertical_navigation() {
+    let line = "結果を確認する";
+    let column = |index| line.char_indices().nth(index).unwrap().0;
+    let second = line.len() + 1;
+    let source = signal(format!("{line}\n{line}"));
+    let mut ui = mount(move || editor(source));
+    click(&mut ui, PointF::new(1.0, 10.0), 0);
+    for _ in 0..3 {
+        named(&mut ui, NamedKey::ArrowRight);
+    }
+
+    named(&mut ui, NamedKey::ArrowDown);
+    assert_eq!(selection().1, second + column(3));
+    named(&mut ui, NamedKey::ArrowRight);
+    assert_eq!(selection().1, second + column(4));
+    named(&mut ui, NamedKey::ArrowUp);
+    assert_eq!(selection().1, column(4));
+
+    // Moving left after an Up also starts a fresh column for the next Down.
+    for _ in 0..3 {
+        named(&mut ui, NamedKey::ArrowLeft);
+    }
+    assert_eq!(selection().1, column(1));
+    named(&mut ui, NamedKey::ArrowDown);
+    assert_eq!(selection().1, second + column(1));
+}
+
 /// Hides `**` unless the caret is in the line, and makes the rest bold.
 fn bold_marks(cx: &DecorateContext) -> Vec<Row> {
     let caret_line = cx.line_of(cx.focus);
