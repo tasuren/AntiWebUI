@@ -760,7 +760,10 @@ impl Ctx {
             }
             None => self.code_text(code, Vec::new()),
         };
+        // The unwrapped line must be wider than this viewport for scrolling to see it.
         div()
+            .flex()
+            .items_start()
             .style(&t.code_block)
             .style(&scroll)
             .mt(gap)
@@ -793,11 +796,13 @@ impl Ctx {
                 }
                 rich_text(runs)
                     .style(&t.code_text)
+                    .flex_none()
                     .whitespace_nowrap()
                     .into_view()
             }
             _ => text(code.to_owned())
                 .style(&t.code_text)
+                .flex_none()
                 .whitespace_nowrap()
                 .into_view(),
         }
@@ -981,12 +986,22 @@ impl Ctx {
             overflow_x: Some(Overflow::Scroll),
             ..Style::default()
         };
+        // Keep the column group at its intrinsic width; constrain its scroll viewport instead.
         div()
+            .flex()
+            .items_start()
             .style(&t.table)
             .style(&scroll)
             .mt(gap)
             .mb(0.0)
-            .child(div().flex().flex_row().items_start().children(cols))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .items_start()
+                    .children(cols),
+            )
             .into_view()
     }
 

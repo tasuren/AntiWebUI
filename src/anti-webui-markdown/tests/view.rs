@@ -339,3 +339,55 @@ fn links_reach_a_heading_rebuilt_during_streaming() {
     settle(&mut ui);
     assert!(scroller.scroll_offset().y > 200.0);
 }
+
+#[test]
+fn long_tables_and_code_have_independent_horizontal_scroll_ranges() {
+    use anti_webui_core::event::{Modifiers, ScrollPhase, ScrollSource};
+    use anti_webui_core::geometry::PointF;
+
+    let wide = "Unwrapped content with enough text to exceed this two hundred pixel viewport.";
+    let source = format!(
+        "| Header | Wide column |\n| --- | --- |\n| Value | {wide} |\n\n```rust\n{wide}\n```\n"
+    );
+    let mut ui = mount(move || {
+        div()
+            .w(210.0)
+            .h(350.0)
+            .overflow_y_scroll()
+            .child(markdown_view(source).w_full().min_w(0.0))
+    });
+    settle(&mut ui);
+
+    let scrollers = with_doc(|d| {
+        d.nodes
+            .iter()
+            .filter_map(|(id, n)| (n.computed.overflow_x == Overflow::Scroll).then_some(id))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(scrollers.len(), 2);
+    for id in scrollers {
+        let point = with_doc(|d| {
+            let node = &d.nodes[id];
+            let rect = d.window_rect(id).unwrap();
+            assert!(
+                node.content_size.width > node.padding_abs().width,
+                "block must have room to scroll"
+            );
+            PointF::new(rect.x as f32 + 10.0, rect.y as f32 + 10.0)
+        });
+        ui.handle_event(WindowEvent::Scroll {
+            position: point,
+            delta_x: 80.0,
+            delta_y: 0.0,
+            modifiers: Modifiers::default(),
+            source: ScrollSource::Wheel,
+            phase: ScrollPhase::Single,
+            time: 0,
+        });
+        ui.update();
+        assert!(
+            with_doc(|d| d.nodes[id].scroll.x) > 0,
+            "block must scroll inside its viewport"
+        );
+    }
+}
