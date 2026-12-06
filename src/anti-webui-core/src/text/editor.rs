@@ -2619,15 +2619,19 @@ fn hit_rows(doc: &Document, e: &EditorData, x: f32, y: f32) -> usize {
         .partition_point(|r| doc.nodes.get(r.div).is_some_and(|n| (n.abs.y as f32) <= y))
         .saturating_sub(1);
     let slot = &e.rows[i];
-    // Below a row and above the next one with nodes: in rows that have none, out of sight.
+    // A gap between realized rows starts at the first unrealized line. Blank space below
+    // the entire document instead maps to its end, including when it has only one line.
     if let Some(n) = doc.nodes.get(slot.div)
         && y >= (n.abs.y + n.abs.height) as f32
         && e.rows
             .get(i + 1)
             .is_none_or(|r| r.first > slot.first + slot.look.lines())
     {
-        let line = (slot.first + slot.look.lines()).min(e.line_count() - 1);
-        return e.starts[line];
+        return e
+            .starts
+            .get(slot.first + slot.look.lines())
+            .copied()
+            .unwrap_or(e.text.len());
     }
     let start = e.starts[slot.first];
     match laid_out(doc, slot) {

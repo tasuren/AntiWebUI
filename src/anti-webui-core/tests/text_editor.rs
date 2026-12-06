@@ -457,3 +457,13 @@ fn rows_shown_as_one_node_are_marked_when_selected() {
     key(&mut ui, Key::Character("a".into()), None, ctrl());
     assert_eq!(marked(), 1);
 }
+
+#[test]
+fn clicking_below_text_places_the_caret_at_document_end() {
+    for source_text in ["aあいう", "first\nlastあ", "lastあ\n"] {
+        let source = signal(source_text.to_owned());
+        let mut ui = mount(move || editor(source));
+        click(&mut ui, PointF::new(8.0, 150.0), 0);
+        assert_eq!(selection(), (source_text.len(), source_text.len()));
+    }
+}
