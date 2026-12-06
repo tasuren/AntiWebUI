@@ -467,3 +467,35 @@ fn clicking_below_text_places_the_caret_at_document_end() {
         assert_eq!(selection(), (source_text.len(), source_text.len()));
     }
 }
+
+#[test]
+fn moving_up_through_a_soft_wrap_keeps_the_previous_visual_line() {
+    // The second visual line is wider than the first. Up lands on the short line's end,
+    // where the byte offset is shared by that end and the start of the next visual line.
+    let source_text = "先頭\nab 1234567";
+    let source = signal(source_text.to_owned());
+    let mut ui = mount(move || {
+        editor(source)
+            .w(85.0)
+            .font_family(FontFamily::from("monospace"))
+    });
+
+    let last = rows()[1].1.unwrap();
+    with_doc(|d| {
+        let NodeKind::Text(t) = &d.nodes[last].kind else {
+            unreachable!()
+        };
+        assert_eq!(t.layout.layout.lines().count(), 2, "fixture must wrap once");
+    });
+    click(&mut ui, PointF::new(60.0, 130.0), 0);
+    assert_eq!(selection().1, source_text.len());
+
+    named(&mut ui, NamedKey::ArrowUp);
+    assert!(selection().1 < source_text.len());
+
+    named(&mut ui, NamedKey::ArrowUp);
+    assert!(
+        selection().1 < "先頭\n".len(),
+        "the second Up must reach the preceding logical line"
+    );
+}

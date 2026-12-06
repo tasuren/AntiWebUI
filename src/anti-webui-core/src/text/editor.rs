@@ -450,6 +450,8 @@ pub struct EditorData {
     starts: Rc<Vec<usize>>,
     pub anchor: usize,
     pub focus: usize,
+    // A soft-wrap boundary has one byte offset and two visual caret positions.
+    pub(crate) affinity: Affinity,
     pub preedit: Option<Preedit>,
     pub read_only: bool,
     pub purpose: ImePurpose,
@@ -545,6 +547,7 @@ impl EditorData {
             starts: Rc::new(vec![0]),
             anchor: 0,
             focus: 0,
+            affinity: Affinity::Downstream,
             preedit: None,
             read_only: false,
             purpose: ImePurpose::Normal,
@@ -636,6 +639,7 @@ impl EditorData {
     }
 
     fn moved(&mut self) {
+        self.affinity = Affinity::Downstream;
         self.scroll_to_caret = true;
         self.caret_epoch = Instant::now();
         self.last_edit = EditKind::Other;
@@ -681,6 +685,7 @@ impl EditorData {
     }
 
     fn apply(&mut self, at: usize, removed: usize, inserted: &str) {
+        self.affinity = Affinity::Downstream;
         let (first, last) = (self.line_of(at), self.line_of(at + removed));
         let lines = self.starts.len();
         let (same_start, same_end) = self.touched.unwrap_or((usize::MAX, usize::MAX));
@@ -1091,16 +1096,17 @@ impl EditorData {
             Motion::DocEnd => self.text.len(),
             _ => return false,
         };
-        self.put_caret(to, extend);
+        self.put_caret(to, Affinity::Downstream, extend);
         true
     }
 
-    fn put_caret(&mut self, to: usize, extend: bool) {
+    fn put_caret(&mut self, to: usize, affinity: Affinity, extend: bool) {
         self.focus = self.clamp(to);
         if !extend {
             self.anchor = self.focus;
         }
         self.moved();
+        self.affinity = affinity;
     }
 
     /// Applies an input-method update in the order text-input-v3 asks for.
@@ -2604,15 +2610,28 @@ pub(crate) fn caret_rect(doc: &Document, host: NodeId, width: i32) -> Option<Rec
     }
     Some(
         t.layout
-            .caret_rect(at, Affinity::Downstream, width)
+            .caret_rect(at, e.affinity, width)
             .translate(n.abs.x, n.abs.y),
     )
 }
 
-/// The byte of the text at a point in the rows' coordinates.
-fn hit_rows(doc: &Document, e: &EditorData, x: f32, y: f32) -> usize {
+/// The caret at a point in a row's text, keeping its side of an ambiguous wrap boundary.
+fn hit_line(
+    n: &Node,
+    layout: &TextLayout,
+    link: &RowLink,
+    start: usize,
+    x: f32,
+    local_y: f32,
+) -> (usize, Affinity) {
+    let (at, affinity) = layout.hit(x - n.abs.x as f32, local_y);
+    (start + link.to_source(at), affinity)
+}
+
+/// The caret at a point in the rows' coordinates.
+fn hit_rows(doc: &Document, e: &EditorData, x: f32, y: f32) -> (usize, Affinity) {
     if e.rows.is_empty() {
-        return 0;
+        return (0, Affinity::Downstream);
     }
     let i = e
         .rows
@@ -2627,33 +2646,29 @@ fn hit_rows(doc: &Document, e: &EditorData, x: f32, y: f32) -> usize {
             .get(i + 1)
             .is_none_or(|r| r.first > slot.first + slot.look.lines())
     {
-        return e
-            .starts
-            .get(slot.first + slot.look.lines())
-            .copied()
-            .unwrap_or(e.text.len());
+        return match e.starts.get(slot.first + slot.look.lines()) {
+            Some(&start) => (start, Affinity::Downstream),
+            None => (e.text.len(), Affinity::Upstream),
+        };
     }
     let start = e.starts[slot.first];
     match laid_out(doc, slot) {
-        Some((n, layout, link)) => {
-            let (at, _) = layout.hit(x - n.abs.x as f32, y - n.abs.y as f32);
-            start + link.to_source(at)
-        }
-        None => start,
+        Some((n, layout, link)) => hit_line(n, layout, link, start, x, y - n.abs.y as f32),
+        None => (start, Affinity::Downstream),
     }
 }
 
-/// A point in window coordinates in the rows' coordinates.
-fn rows_point(doc: &Document, e: &EditorData, p: PointF) -> Option<PointF> {
+/// The caret under a point in window coordinates.
+fn hit_caret(doc: &Document, host: NodeId, p: PointF) -> Option<(usize, Affinity)> {
+    let e = doc.get(host)?.editor()?;
     let first = doc.nodes.get(e.rows.first()?.div)?;
-    doc.from_window(first, p)
+    let q = doc.from_window(first, p)?;
+    Some(hit_rows(doc, e, q.x, q.y))
 }
 
 /// The byte of the text under a point in window coordinates.
 pub(crate) fn hit(doc: &Document, host: NodeId, p: PointF) -> Option<usize> {
-    let e = doc.get(host)?.editor()?;
-    let q = rows_point(doc, e, p)?;
-    Some(hit_rows(doc, e, q.x, q.y))
+    hit_caret(doc, host, p).map(|(at, _)| at)
 }
 
 /// How far down the top of the editor's box is in the rows' coordinates (device pixels from the
@@ -2727,12 +2742,12 @@ pub(crate) fn move_caret(
     if e.preedit.is_some() {
         return EditorOutcome::default();
     }
-    let to = match motion {
+    let (to, affinity) = match motion {
         Motion::Up | Motion::Down | Motion::PageUp | Motion::PageDown => {
             let down = matches!(motion, Motion::Down | Motion::PageDown);
             let paged = matches!(motion, Motion::PageUp | Motion::PageDown);
             let goal = e.goal_x.or(caret.map(|c| c.x as f32)).unwrap_or_default();
-            let to = match caret {
+            let (to, affinity) = match caret {
                 Some(c) if paged => {
                     let y = c.y + c.height / 2 + if down { page } else { -page };
                     hit_rows(doc, e, goal, y as f32)
@@ -2749,11 +2764,11 @@ pub(crate) fn move_caret(
                         first - 1
                     };
                     let line = line.clamp(0, e.line_count() as isize - 1) as usize;
-                    e.starts[line]
+                    (e.starts[line], Affinity::Downstream)
                 }
             };
             let e = doc.get_mut(host).and_then(Node::editor_mut).unwrap();
-            e.put_caret(to, extend);
+            e.put_caret(to, affinity, extend);
             e.goal_x = Some(goal);
             return EditorOutcome::MOVED;
         }
@@ -2765,7 +2780,7 @@ pub(crate) fn move_caret(
                 (Some(c), Some((n, layout, link))) => {
                     let y = (c.y + c.height / 2 - n.abs.y) as f32;
                     let x = if end { 1e7 } else { -1e7 };
-                    let (at, _) = layout.hit(x, y);
+                    let (at, affinity) = layout.hit(x, y);
                     let at = link.to_source(at);
                     // The end of a line that wraps is before the space it wraps at.
                     let at = if end && at < link.len && line.start + at > e.focus {
@@ -2776,10 +2791,10 @@ pub(crate) fn move_caret(
                     } else {
                         at
                     };
-                    line.start + at
+                    (line.start + at, affinity)
                 }
-                _ if end => line.end,
-                _ => line.start,
+                _ if end => (line.end, Affinity::Upstream),
+                _ => (line.start, Affinity::Downstream),
             }
         }
         _ => {
@@ -2789,21 +2804,22 @@ pub(crate) fn move_caret(
         }
     };
     let e = doc.get_mut(host).and_then(Node::editor_mut).unwrap();
-    e.put_caret(to, extend);
+    e.put_caret(to, affinity, extend);
     EditorOutcome::MOVED
 }
 
 /// Where up or down goes from the caret at `c`: the line above or below in its row, or the
 /// nearest line of the row before or after.
-fn vertical(doc: &Document, e: &EditorData, x: f32, c: RectI, down: bool) -> usize {
+fn vertical(doc: &Document, e: &EditorData, x: f32, c: RectI, down: bool) -> (usize, Affinity) {
     let line = e.line_of(e.focus);
     let Some(ri) = slot_of_line(&e.rows, line) else {
         let to = if down { line + 1 } else { line.wrapping_sub(1) };
-        return e
+        let at = e
             .starts
             .get(to)
             .copied()
             .unwrap_or(if down { e.text.len() } else { 0 });
+        return (at, Affinity::Downstream);
     };
     let mid = (c.y + c.height / 2) as f32;
     if let Some((n, layout, link)) = laid_out(doc, &e.rows[ri]) {
@@ -2815,8 +2831,14 @@ fn vertical(doc: &Document, e: &EditorData, x: f32, c: RectI, down: bool) -> usi
             .unwrap_or(lines.len().saturating_sub(1));
         let next = if down { at + 1 } else { at.wrapping_sub(1) };
         if let Some(&(t, b)) = lines.get(next) {
-            let (i, _) = layout.hit(x - n.abs.x as f32, (t + b) / 2.0);
-            return e.starts[e.rows[ri].first] + link.to_source(i);
+            return hit_line(
+                n,
+                layout,
+                link,
+                e.starts[e.rows[ri].first],
+                x,
+                (t + b) / 2.0,
+            );
         }
     }
     let here = &e.rows[ri];
@@ -2837,12 +2859,12 @@ fn vertical(doc: &Document, e: &EditorData, x: f32, c: RectI, down: bool) -> usi
         } else {
             here.first.wrapping_sub(1)
         };
-        return match e.starts.get(line) {
-            Some(&s) if down => s,
-            Some(_) => e.starts[e.line_of(e.starts[line])],
-            None if down => e.text.len(),
-            None => 0,
-        };
+        let at = e
+            .starts
+            .get(line)
+            .copied()
+            .unwrap_or(if down { e.text.len() } else { 0 });
+        return (at, Affinity::Downstream);
     };
     let first = e.starts[slot.first];
     match (&slot.look, laid_out(doc, slot)) {
@@ -2851,17 +2873,18 @@ fn vertical(doc: &Document, e: &EditorData, x: f32, c: RectI, down: bool) -> usi
             let (t, b) = if down { lines.first() } else { lines.last() }
                 .copied()
                 .unwrap_or_default();
-            let (i, _) = layout.hit(x - n.abs.x as f32, (t + b) / 2.0);
-            first + link.to_source(i)
+            hit_line(n, layout, link, first, x, (t + b) / 2.0)
         }
-        (Row::Block { lines, .. }, _) if !down => e.starts[slot.first + lines - 1],
-        _ => first,
+        (Row::Block { lines, .. }, _) if !down => {
+            (e.starts[slot.first + lines - 1], Affinity::Downstream)
+        }
+        _ => (first, Affinity::Downstream),
     }
 }
 
 /// A press at a point in window coordinates: places the caret, or selects a word or a line.
 pub(crate) fn pointer_down(doc: &mut Document, host: NodeId, p: PointF, clicks: u32, extend: bool) {
-    let Some(at) = hit(doc, host, p) else {
+    let Some((at, affinity)) = hit_caret(doc, host, p) else {
         return;
     };
     let Some(e) = doc.get_mut(host).and_then(Node::editor_mut) else {
@@ -2891,11 +2914,14 @@ pub(crate) fn pointer_down(doc: &mut Document, host: NodeId, p: PointF, clicks: 
     e.goal_x = None;
     e.preedit = None;
     e.moved();
+    if granularity == Granularity::Char {
+        e.affinity = affinity;
+    }
 }
 
 /// The pointer moved while pressed.
 pub(crate) fn pointer_drag(doc: &mut Document, host: NodeId, p: PointF) -> bool {
-    let Some(at) = hit(doc, host, p) else {
+    let Some((at, affinity)) = hit_caret(doc, host, p) else {
         return false;
     };
     let Some(e) = doc.get_mut(host).and_then(Node::editor_mut) else {
@@ -2922,9 +2948,15 @@ pub(crate) fn pointer_drag(doc: &mut Document, host: NodeId, p: PointF) -> bool 
         e.anchor = ia;
         e.focus = b;
     }
-    let moved = before != (e.anchor, e.focus);
+    let affinity = if granularity == Granularity::Char {
+        affinity
+    } else {
+        Affinity::Downstream
+    };
+    let moved = before != (e.anchor, e.focus) || e.affinity != affinity;
     if moved {
         e.moved();
+        e.affinity = affinity;
     }
     moved
 }

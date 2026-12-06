@@ -1931,7 +1931,7 @@ impl Painter<'_> {
             self.chunk(id, part::CARET);
             let caret = t
                 .layout
-                .caret_rect(at, crate::text::Affinity::Downstream, caret_width(doc))
+                .caret_rect(at, e.affinity, caret_width(doc))
                 .translate(ox, oy);
             let color = host.computed.caret_color.unwrap_or(c.color);
             self.scene.fill(caret, fade(color, opacity), clip);
