@@ -2114,6 +2114,10 @@ impl Ui {
                 Op::Edit(Box::new(|e| e.insert("\n")))
             }
             Key::Named(NamedKey::Tab) if !m.ctrl && !m.alt => {
+                let indents = with_doc(|d| d.nodes[id].editor().is_some_and(|e| e.tab_indents));
+                if !indents {
+                    return false;
+                }
                 Op::Edit(Box::new(move |e| e.indent(shift)))
             }
             k if m.primary() && k.is_char('a') => Op::Edit(Box::new(|e| {

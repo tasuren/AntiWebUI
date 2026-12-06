@@ -454,6 +454,7 @@ pub struct EditorData {
     pub(crate) affinity: Affinity,
     pub preedit: Option<Preedit>,
     pub read_only: bool,
+    pub(crate) tab_indents: bool,
     pub purpose: ImePurpose,
     /// Changes whenever the text does.
     pub version: u64,
@@ -550,6 +551,7 @@ impl EditorData {
             affinity: Affinity::Downstream,
             preedit: None,
             read_only: false,
+            tab_indents: true,
             purpose: ImePurpose::Normal,
             version: 0,
             goal_x: None,

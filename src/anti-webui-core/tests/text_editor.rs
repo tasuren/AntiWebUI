@@ -527,3 +527,38 @@ fn moving_up_through_a_soft_wrap_keeps_the_previous_visual_line() {
         "the second Up must reach the preceding logical line"
     );
 }
+
+#[test]
+fn tab_can_traverse_a_form_without_indenting_its_editor() {
+    let source = signal("原文".to_owned());
+    let first = node_ref();
+    let mut ui = mount(move || {
+        div()
+            .child(editor(source).tab_indents(false))
+            .child(div().focusable().node_ref(first).child(text("Text")))
+    });
+    click(&mut ui, PointF::new(6.0, 6.0), 0);
+    assert_eq!(with_doc(|d| d.state.focused), Some(host()));
+
+    // Check during the key event, before any redraw can apply pending focus.
+    ui.handle_event(WindowEvent::Key(KeyEvent {
+        key: Key::Named(NamedKey::Tab),
+        text: None,
+        modifiers: Modifiers::default(),
+        pressed: true,
+        repeat: false,
+    }));
+    assert_eq!(with_doc(|d| d.state.focused), first.get());
+    assert_eq!(source.get_untracked(), "原文");
+
+    key(
+        &mut ui,
+        Key::Named(NamedKey::Tab),
+        None,
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    );
+    assert_eq!(with_doc(|d| d.state.focused), Some(host()));
+}

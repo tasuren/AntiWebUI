@@ -2250,6 +2250,7 @@ pub struct TextEditor {
     gutter: Option<crate::text::editor::Gutter>,
     editor_ref: Option<EditorRef>,
     read_only: bool,
+    tab_indents: bool,
 }
 
 pub fn text_editor() -> TextEditor {
@@ -2266,6 +2267,7 @@ pub fn text_editor() -> TextEditor {
         gutter: None,
         editor_ref: None,
         read_only: false,
+        tab_indents: true,
     }
 }
 
@@ -2359,6 +2361,12 @@ impl TextEditor {
         self
     }
 
+    /// Set to false to let Tab and Shift+Tab traverse focus instead of indenting.
+    pub fn tab_indents(mut self, tab_indents: bool) -> Self {
+        self.tab_indents = tab_indents;
+        self
+    }
+
     pub fn read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
         self
@@ -2386,6 +2394,7 @@ impl IntoView for TextEditor {
         data.on_select = self.on_select;
         data.gutter = self.gutter;
         data.read_only = self.read_only;
+        data.tab_indents = self.tab_indents;
         data.owner = Owner::current();
         let mut node = Node::new(NodeKind::Editor(Box::new(data)));
         node.focusable = true;
