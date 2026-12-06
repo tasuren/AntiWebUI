@@ -305,3 +305,37 @@ fn time_an_edit() {
         times[times.len() - 1]
     );
 }
+
+#[test]
+fn links_reach_a_heading_rebuilt_during_streaming() {
+    let start = format!("[Jump](#target)\n\n{}\n\n", "Paragraph.\n\n".repeat(28));
+    let source = signal(format!("{start}# Target"));
+    let scroller = node_ref();
+    let mut ui = mount(move || {
+        div()
+            .h(200.0)
+            .overflow_y_scroll()
+            .node_ref(scroller)
+            .child(markdown_view(move || source.get()).w(300.0))
+    });
+
+    // Changing the source of a block rebuilds its node even if its slug is unchanged.
+    source.set(format!("{start}# **Target**\n"));
+    settle(&mut ui);
+    let click = with_doc(|d| {
+        d.nodes.iter().find_map(|(_, n)| match &n.kind {
+            NodeKind::Text(t) if t.text == "Jump" => t
+                .rich
+                .as_ref()?
+                .spans
+                .iter()
+                .find_map(|span| span.on_click.clone()),
+            _ => None,
+        })
+    })
+    .unwrap();
+
+    click();
+    settle(&mut ui);
+    assert!(scroller.scroll_offset().y > 200.0);
+}

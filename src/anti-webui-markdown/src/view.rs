@@ -199,7 +199,7 @@ pub(crate) struct Ctx {
     spans: RefCell<HashMap<(u8, bool, u32), Rc<Style>>>,
     link_hover: Rc<Style>,
     /// Where the headings are, by their ids.
-    anchors: RefCell<HashMap<String, NodeRef>>,
+    anchors: RefCell<HashMap<String, Vec<NodeRef>>>,
     /// The number of each footnote, in the order they are referred to.
     footnotes: RefCell<HashMap<String, usize>>,
     footnote_refs: RefCell<HashMap<String, NodeRef>>,
@@ -298,7 +298,7 @@ impl Ctx {
                 .anchors
                 .borrow()
                 .get(id)
-                .copied()
+                .and_then(|nodes| nodes.first().copied())
                 .or_else(|| self.footnote_refs.borrow().get(id).copied());
             if let Some(r) = target {
                 r.scroll_into_view();
@@ -308,6 +308,28 @@ impl Ctx {
         if let Some(f) = &self.on_link {
             f(url);
         }
+    }
+
+    // Dynamic Markdown rebuilds the current block as its source grows. Remove its references
+    // while disposing the block so a later click can find the replacement heading.
+    fn register_anchor(self: &Rc<Self>, name: String, node: NodeRef) {
+        self.anchors
+            .borrow_mut()
+            .entry(name.clone())
+            .or_default()
+            .push(node);
+
+        let ctx = self.clone();
+        on_cleanup(move || {
+            let mut anchors = ctx.anchors.borrow_mut();
+            if let std::collections::hash_map::Entry::Occupied(mut entry) = anchors.entry(name) {
+                let nodes = entry.get_mut();
+                nodes.retain(|&id| id != node);
+                if nodes.is_empty() {
+                    entry.remove();
+                }
+            }
+        });
     }
 
     fn picture(&self, url: &str) -> ImageSource {
@@ -628,9 +650,8 @@ impl Ctx {
                 return m.into_view();
             }
             let r = node_ref();
-            let mut anchors = self.anchors.borrow_mut();
             for label in labels {
-                anchors.entry(label.to_owned()).or_insert(r);
+                self.register_anchor(label.to_owned(), r);
             }
             div().node_ref(r).child(m).into_view()
         }
@@ -684,7 +705,7 @@ impl Ctx {
                 let style = &t.headings[(*level as usize).clamp(1, 6) - 1];
                 let r = node_ref();
                 let id = parse::slug(&parse::plain(p));
-                self.anchors.borrow_mut().entry(id).or_insert(r);
+                self.register_anchor(id, r);
                 div()
                     .style(style)
                     .mt(gap)
@@ -973,9 +994,15 @@ impl Ctx {
         let t = &self.theme;
         let rows = notes.iter().enumerate().map(|(i, (label, blocks))| {
             let r = node_ref();
-            self.footnote_refs
-                .borrow_mut()
-                .insert(format!("fn-{label}"), r);
+            let name = format!("fn-{label}");
+            self.footnote_refs.borrow_mut().insert(name.clone(), r);
+            let ctx = self.clone();
+            on_cleanup(move || {
+                let mut refs = ctx.footnote_refs.borrow_mut();
+                if refs.get(&name) == Some(&r) {
+                    refs.remove(&name);
+                }
+            });
             div()
                 .flex()
                 .flex_row()
